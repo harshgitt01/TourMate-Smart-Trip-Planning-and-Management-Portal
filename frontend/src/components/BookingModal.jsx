@@ -1,106 +1,74 @@
-import { useState } from 'react';
-import { bookingApi } from '../api/axiosConfig';
-import { getUserId } from '../utils/authUtils';
-import toast from 'react-hot-toast';
-import { useNavigate } from 'react-router-dom';
-import { loadStripe } from "@stripe/stripe-js";
-import { Elements } from "@stripe/react-stripe-js";
-import CheckoutForm from './CheckoutForm';
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import { api, errorMessage } from '../api/client'
+import { money, tomorrow } from '../utils/format'
+import Checkout from './Checkout'
+import Modal from './Modal'
 
-// Load key from .env file
-const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY);
+const BookingModal = ({ tour, onClose, onSeatsChanged }) => {
+  const navigate = useNavigate()
+  const [booking, setBooking] = useState(null)
+  const [travellers, setTravellers] = useState(1)
+  const [travelDate, setTravelDate] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const maxTravellers = Math.min(10, tour.availableSlots)
 
-const BookingModal = ({ tourPackage, onClose }) => {
-    const [step, setStep] = useState(1);
-    const [clientSecret, setClientSecret] = useState("");
-    const navigate = useNavigate();
+  const hold = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const { data } = await api.post('/bookings', { packageId: tour.id, travelDate, travellers })
+      setBooking(data)
+    } catch (err) {
+      setError(errorMessage(err))
+      setBusy(false)
+    }
+    onSeatsChanged()
+  }
 
-    const handleInitializePayment = async () => {
-        const userId = getUserId();
-        if (!userId) {
-            toast.error("Please login to book.");
-            navigate('/login');
-            return;
-        }
+  const paid = () => {
+    toast.success('Booking confirmed')
+    navigate('/my-bookings')
+  }
 
-        const loader = toast.loading("Initializing secure payment...");
-        try {
-            const response = await bookingApi.post('/payments/create-intent', {
-                amount: tourPackage.price
-            });
-            
-            setClientSecret(response.data.clientSecret);
-            toast.dismiss(loader);
-            setStep(2); 
-        } catch (error) {
-            toast.dismiss(loader);
-            toast.error("Could not start payment.");
-            console.error(error);
-        }
-    };
+  const close = () => {
+    if (booking) toast('Your seats are held for now. Pay from My trips to keep them.')
+    onClose()
+  }
 
-    const handleBookingSuccess = async () => {
-        const userId = getUserId();
-        
-        try {
-            setStep(3); 
-            
-            await bookingApi.post('/bookings', {
-                userId: userId,
-                packageId: tourPackage.id,
-                status: 'CONFIRMED'
-            });
-            
-            toast.success("Payment Successful!");
-            
-            setTimeout(() => {
-                onClose();
-                navigate('/my-bookings');
-            }, 2500);
-
-        } catch (error) {
-            toast.error("Booking save failed. Contact support.");
-        }
-    };
-
+  if (booking) {
     return (
-        <div className="modal-overlay">
-            <div className="card modal-card">
-                {step === 1 && (
-                    <>
-                        <h2>Confirm Booking</h2>
-                        <div className="summary" style={{margin: '20px 0', padding: '15px', background: '#f8fafc', borderRadius: '8px'}}>
-                            <p><strong>Package:</strong> {tourPackage.packageName}</p>
-                            <div style={{marginTop: '10px', fontSize: '1.2rem', fontWeight: 'bold', color: '#2563eb'}}>
-                                Total: ₹{tourPackage.price}
-                            </div>
-                        </div>
-                        <div className="modal-actions">
-                            <button className="btn-secondary" onClick={onClose}>Cancel</button>
-                            <button className="btn-primary" onClick={handleInitializePayment}>Proceed to Pay</button>
-                        </div>
-                    </>
-                )}
+      <Modal title="Pay for your trip" onClose={close}>
+        <Checkout booking={booking} onPaid={paid} />
+      </Modal>
+    )
+  }
 
-                {step === 2 && clientSecret && (
-                    <>
-                        <h3 style={{marginBottom: '20px'}}>Secure Payment</h3>
-                        <Elements stripe={stripePromise} options={{ clientSecret }}>
-                            <CheckoutForm onSuccess={handleBookingSuccess} />
-                        </Elements>
-                        <button className="btn-secondary" onClick={() => setStep(1)} style={{width: '100%', marginTop: '15px'}}>Cancel</button>
-                    </>
-                )}
+  return (
+    <Modal title={tour.packageName} onClose={close}>
+      <form onSubmit={hold}>
+        <label>
+          Travel date
+          <input type="date" required min={tomorrow()} value={travelDate} onChange={(e) => setTravelDate(e.target.value)} />
+        </label>
+        <label>
+          Travellers
+          <select value={travellers} onChange={(e) => setTravellers(Number(e.target.value))}>
+            {Array.from({ length: maxTravellers }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+          </select>
+        </label>
+        <p className="total">
+          <span>{money(tour.price)} × {travellers}</span>
+          <strong>{money(tour.price * travellers)}</strong>
+        </p>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="button wide" disabled={busy}>{busy ? 'Holding seats…' : 'Continue to payment'}</button>
+      </form>
+    </Modal>
+  )
+}
 
-                {step === 3 && (
-                    <div style={{textAlign: 'center', padding: '40px 20px'}}>
-                        <h2 style={{color: '#10b981', fontSize: '3rem'}}>🎉</h2>
-                        <h3>Booking Confirmed!</h3>
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-};
-
-export default BookingModal;
+export default BookingModal

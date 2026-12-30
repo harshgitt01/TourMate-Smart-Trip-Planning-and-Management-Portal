@@ -1,123 +1,108 @@
-import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { catalogApi } from '../api/axiosConfig';
-import BookingModal from '../components/BookingModal';
+import { useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useApi } from '../api/client'
+import BookingModal from '../components/BookingModal'
+import Rating from '../components/Rating'
+import { LoadError, Loading } from '../components/Status'
+import { getUser } from '../utils/authUtils'
+import { money, plural } from '../utils/format'
+
+const seats = (n) => {
+  if (n <= 0) return 'Sold out'
+  return n <= 5 ? `Only ${plural(n, 'seat')} left` : `${n} seats left`
+}
 
 const TourPackages = () => {
-  const { destinationId } = useParams();
-  const [packages, setPackages] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedPackage, setSelectedPackage] = useState(null);
+  const { destinationId } = useParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const destination = useApi(`/destinations/${destinationId}`)
+  const tours = useApi(`/packages/destination/${destinationId}`)
+  const { data: ratings } = useApi('/reviews/summary')
+  const [selected, setSelected] = useState(null)
+  const [sort, setSort] = useState('')
+  const [max, setMax] = useState('')
 
-  // NEW STATES
-  const [sortOrder, setSortOrder] = useState('default');
-  const [minPrice, setMinPrice] = useState('');
-  const [maxPrice, setMaxPrice] = useState('');
+  if (destination.loading || tours.loading) return <Loading />
+  const error = destination.error || tours.error
+  if (error) {
+    return <LoadError message={error} onRetry={() => { destination.reload(); tours.reload() }} />
+  }
 
-  const navigate = useNavigate();
+  const shown = tours.data
+    .filter((t) => !max || t.price <= Number(max))
+    .sort((a, b) => (sort === 'low' ? a.price - b.price : sort === 'high' ? b.price - a.price : a.id - b.id))
 
-  useEffect(() => {
-    const fetchPackages = async () => {
-      try {
-        const response = await catalogApi.get(`/packages/destination/${destinationId}`);
-        setPackages(response.data);
-      } catch (error) {
-        console.error("Error", error);
-      } finally {
-        setLoading(false);
-      }
-    };
+  const book = (tour) => {
+    if (getUser()) setSelected(tour)
+    else navigate('/login', { state: { from: location.pathname } })
+  }
 
-    if (destinationId) fetchPackages();
-  }, [destinationId]);
-
-  // FILTER + SORT LOGIC
-  const filteredAndSortedPackages = packages
-    .filter(pkg => {
-      const price = Number(pkg.price);
-      return (
-        (!minPrice || price >= minPrice) &&
-        (!maxPrice || price <= maxPrice)
-      );
-    })
-    .sort((a, b) => {
-      if (sortOrder === 'low') return a.price - b.price;
-      if (sortOrder === 'high') return b.price - a.price;
-      return 0;
-    });
+  const { name, location: region, country, description } = destination.data
 
   return (
-    <div className="container">
-
-      {/* Header */}
-      <div className="dashboard-header">
-        <h1>Available Tour Packages</h1>
-        <button onClick={() => navigate('/dashboard')} className="btn-back">
-          Back to Destinations
-        </button>
+    <div className="page">
+      <Link to="/dashboard">All destinations</Link>
+      <div className="destination-head">
+        <div className="board">
+          <h1>{name}</h1>
+          <span>{region}, {country}</span>
+        </div>
+        <p>{description}</p>
       </div>
 
-      {/* FILTER BAR */}
-      <div className="filter-bar">
-        <select
-          value={sortOrder}
-          onChange={(e) => setSortOrder(e.target.value)}
-          className="filter-select"
-        >
-          <option value="default">Sort by Price</option>
-          <option value="low">Low → High</option>
-          <option value="high">High → Low</option>
-        </select>
+      {tours.data.length === 0 && <p className="status">No trips to {name} are on sale yet.</p>}
 
-        <input
-          type="number"
-          placeholder="Min Price"
-          value={minPrice}
-          onChange={(e) => setMinPrice(e.target.value)}
-          className="filter-input"
-        />
-
-        <input
-          type="number"
-          placeholder="Max Price"
-          value={maxPrice}
-          onChange={(e) => setMaxPrice(e.target.value)}
-          className="filter-input"
-        />
-      </div>
-
-      {/* Content */}
-      {loading && <p>Loading packages...</p>}
-
-      <div className="grid">
-        {filteredAndSortedPackages.map((pkg) => (
-          <div key={pkg.id} className="card">
-            <h3>{pkg.packageName}</h3>
-
-            <p className="card-meta">Duration: {pkg.duration}</p>
-            <p className="card-meta">Available Slots: {pkg.availableSlots}</p>
-
-            <div className="package-price">₹{pkg.price}</div>
-
-            <button
-              className="btn-primary btn-book"
-              onClick={() => setSelectedPackage(pkg)}
-            >
-              Book Now
-            </button>
-          </div>
-        ))}
-      </div>
-
-      {selectedPackage && (
-        <BookingModal
-          tourPackage={selectedPackage}
-          onClose={() => setSelectedPackage(null)}
-        />
+      {tours.data.length > 1 && (
+        <div className="filters">
+          <label>
+            Sort by
+            <select value={sort} onChange={(e) => setSort(e.target.value)}>
+              <option value="">Newest last</option>
+              <option value="low">Price, low to high</option>
+              <option value="high">Price, high to low</option>
+            </select>
+          </label>
+          <label>
+            Highest price (₹)
+            <input type="number" min="0" inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} />
+          </label>
+        </div>
       )}
 
-    </div>
-  );
-};
+      {tours.data.length > 0 && shown.length === 0 && (
+        <div className="status">
+          <p>No trips cost {money(max)} or less.</p>
+          <button type="button" className="button secondary" onClick={() => setMax('')}>Clear price limit</button>
+        </div>
+      )}
 
-export default TourPackages;
+      <div className="tours">
+        {shown.map((t) => {
+          const rating = ratings?.find((r) => r.packageId === t.id)
+          return (
+            <article key={t.id} className="tour">
+              <div>
+                <h2>{t.packageName}</h2>
+                {rating && <Rating value={rating.average} reviews={rating.reviews} />}
+                {t.description && <p>{t.description}</p>}
+              </div>
+              <div className="tour-buy">
+                <p className="price">{money(t.price)}</p>
+                <p>per person, {t.duration}</p>
+                <p className={t.availableSlots <= 5 ? 'few' : undefined}>{seats(t.availableSlots)}</p>
+                <button type="button" className="button" disabled={t.availableSlots <= 0} onClick={() => book(t)}>
+                  Book this trip
+                </button>
+              </div>
+            </article>
+          )
+        })}
+      </div>
+
+      {selected && <BookingModal tour={selected} onClose={() => setSelected(null)} onSeatsChanged={tours.reload} />}
+    </div>
+  )
+}
+
+export default TourPackages

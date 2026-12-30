@@ -2,56 +2,70 @@ package com.travel.booking.controller;
 
 import com.travel.booking.entity.Booking;
 import com.travel.booking.service.BookingService;
-import lombok.RequiredArgsConstructor;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import com.travel.common.AuthUser;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Future;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/bookings")
-@RequiredArgsConstructor
-@CrossOrigin(origins = "http://localhost:5173")
 public class BookingController {
+
+    /** The user, price and status are set by the server, so none of them are accepted here. */
+    public record BookingRequest(
+            @NotNull(message = "Choose a package.") Long packageId,
+            @NotNull(message = "Choose a travel date.")
+            @Future(message = "Choose a travel date in the future.") LocalDate travelDate,
+            @NotNull(message = "Enter the number of travellers.")
+            @Min(value = 1, message = "Book for at least 1 traveller.")
+            @Max(value = 10, message = "Book for up to 10 travellers at a time.") Integer travellers) {
+    }
 
     private final BookingService service;
 
-    /**
-     * Create a new booking.
-     * URL: POST http://localhost:8083/api/bookings
-     * Body: { "userId": 1, "packageId": 5, "status": "PENDING" }
-     */
+    public BookingController(BookingService service) {
+        this.service = service;
+    }
+
     @PostMapping
-    public ResponseEntity<Booking> createBooking(@RequestBody Booking booking) {
-        return ResponseEntity.ok(service.createBooking(booking));
+    @ResponseStatus(HttpStatus.CREATED)
+    public Booking create(@AuthenticationPrincipal AuthUser user, @Valid @RequestBody BookingRequest request) {
+        return service.create(user, request);
     }
 
-    /**
-     * Get a specific booking by ID.
-     * URL: GET http://localhost:8083/api/bookings/10
-     */
+    /** Admin only (see SecurityConfig). */
+    @GetMapping
+    public List<Booking> all() {
+        return service.all();
+    }
+
+    @GetMapping("/me")
+    public List<Booking> mine(@AuthenticationPrincipal AuthUser user) {
+        return service.mine(user);
+    }
+
     @GetMapping("/{id}")
-    public ResponseEntity<Booking> getBookingById(@PathVariable Long id) {
-        return ResponseEntity.ok(service.getBookingById(id));
+    public Booking one(@AuthenticationPrincipal AuthUser user, @PathVariable Long id) {
+        return service.one(user, id);
     }
 
-    /**
-     * Get all bookings made by a specific User.
-     * URL: GET http://localhost:8083/api/bookings/user/1
-     */
-    @GetMapping("/user/{userId}")
-    public ResponseEntity<List<Booking>> getBookingsByUser(@PathVariable Long userId) {
-        return ResponseEntity.ok(service.getBookingsByUserId(userId));
+    @PutMapping("/{id}/cancel")
+    public Booking cancel(@AuthenticationPrincipal AuthUser user, @PathVariable Long id) {
+        return service.cancel(user, id);
     }
-
-    /**
-     * Update the status of a booking (e.g., CONFIRMED, CANCELLED).
-     * URL: PUT http://localhost:8083/api/bookings/10/status?status=CONFIRMED
-     */
-    @PutMapping("/{id}/status")
-    public ResponseEntity<Booking> updateStatus(@PathVariable Long id, @RequestParam String status) {
-        return ResponseEntity.ok(service.updateBookingStatus(id, status));
-    }
-
-    
 }

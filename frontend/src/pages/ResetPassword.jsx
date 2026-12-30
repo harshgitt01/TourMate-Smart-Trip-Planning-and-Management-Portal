@@ -1,80 +1,40 @@
-import { useState } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
-import { authApi } from "../api/axiosConfig";
-import toast from "react-hot-toast";
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import { api } from '../api/client'
+import AuthForm from '../components/AuthForm'
 
 const ResetPassword = () => {
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get("token"); // Grab token from URL
-  
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const navigate = useNavigate();
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const token = params.get('token')
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const submit = async ({ newPassword, repeat }) => {
+    if (newPassword !== repeat) throw new Error("The passwords don't match.")
+    await api.post('/auth/reset-password', { token, newPassword })
+    toast.success('Password updated')
+    navigate('/login')
+  }
 
-    if (!token) {
-      toast.error("Invalid link. Please try again.");
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      toast.error("Passwords do not match!");
-      return;
-    }
-
-    try {
-      // Calls POST /api/auth/reset-password
-      await authApi.post("/reset-password", { 
-        token: token, 
-        newPassword: newPassword 
-      });
-
-      toast.success("Password Reset Successfully!");
-      navigate("/login"); // Send user to login page
-    } catch (err) {
-      toast.error("Link expired or invalid. Please try again.");
-    }
-  };
+  if (!token) {
+    return (
+      <div className="page form-page">
+        <h1>This link isn't complete</h1>
+        <p>Open the full link from your email, or <Link to="/forgot-password">request a new one</Link>.</p>
+      </div>
+    )
+  }
 
   return (
-    <div className="container mt-5" style={{ maxWidth: "500px" }}>
-      <div className="card shadow p-4">
-        <h2 className="text-center mb-4">Reset Password</h2>
-        
-        <form onSubmit={handleSubmit}>
-          <div className="mb-3">
-            <label className="form-label">New Password</label>
-            <input 
-              type="password" 
-              className="form-control" 
-              placeholder="Enter new password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required 
-            />
-          </div>
+    <AuthForm
+      title="Choose a new password"
+      action="Update password"
+      onSubmit={submit}
+      footer={<Link to="/forgot-password">Request a new link</Link>}
+    >
+      <label>New password<input name="newPassword" type="password" autoComplete="new-password" required minLength="8" maxLength="72" /></label>
+      <label>Repeat new password<input name="repeat" type="password" autoComplete="new-password" required /></label>
+    </AuthForm>
+  )
+}
 
-          <div className="mb-3">
-            <label className="form-label">Confirm Password</label>
-            <input 
-              type="password" 
-              className="form-control" 
-              placeholder="Confirm new password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required 
-            />
-          </div>
-
-          <button className="btn btn-success w-100">
-            Update Password
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-};
-
-export default ResetPassword;
+export default ResetPassword

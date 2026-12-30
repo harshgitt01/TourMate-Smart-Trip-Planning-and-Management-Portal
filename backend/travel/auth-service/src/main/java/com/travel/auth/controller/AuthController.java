@@ -1,75 +1,76 @@
 package com.travel.auth.controller;
 
-import com.travel.auth.dto.AuthRequest;
-import com.travel.auth.dto.AuthResponse;
-import com.travel.auth.dto.RegisterRequest;
 import com.travel.auth.service.AuthService;
-import lombok.RequiredArgsConstructor;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Map; // Added this import for handling JSON input
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
-@RequiredArgsConstructor
 public class AuthController {
+
+    /** There is deliberately no role here: public sign-up only creates customers. */
+    public record RegisterRequest(
+            @NotBlank(message = "Enter your first name.") @Size(max = 60) String firstName,
+            @NotBlank(message = "Enter your last name.") @Size(max = 60) String lastName,
+            @NotBlank(message = "Enter your email.") @Email(message = "Enter a valid email.") String email,
+            @NotBlank(message = "Enter a password.")
+            @Size(min = 8, max = 72, message = "Use 8 to 72 characters for the password.") String password) {
+    }
+
+    public record LoginRequest(@NotBlank(message = "Enter your email.") String email,
+                               @NotBlank(message = "Enter your password.") String password) {
+    }
+
+    public record ForgotPasswordRequest(
+            @NotBlank(message = "Enter your email.") @Email(message = "Enter a valid email.") String email) {
+    }
+
+    public record ResetPasswordRequest(
+            @NotBlank(message = "This reset link is not valid.") String token,
+            @NotBlank(message = "Enter a new password.")
+            @Size(min = 8, max = 72, message = "Use 8 to 72 characters for the password.") String newPassword) {
+    }
+
+    public record AuthResponse(String accessToken) {
+    }
 
     private final AuthService authService;
 
-    /**
-     * Endpoint: POST /api/auth/register
-     * Description: Creates a new user (Admin or Customer) and returns a JWT token.
-     */
+    public AuthController(AuthService authService) {
+        this.authService = authService;
+    }
+
     @PostMapping("/register")
-    public ResponseEntity<AuthResponse> register(@RequestBody RegisterRequest request) {
-        return ResponseEntity.ok(authService.register(request));
+    @ResponseStatus(HttpStatus.CREATED)
+    public AuthResponse register(@Valid @RequestBody RegisterRequest request) {
+        return new AuthResponse(authService.register(request));
     }
 
-    /**
-     * Endpoint: POST /api/auth/login
-     * Description: Authenticates existing credentials and returns a JWT token.
-     */
     @PostMapping("/login")
-    public ResponseEntity<AuthResponse> login(@RequestBody AuthRequest request) {
-        return ResponseEntity.ok(authService.login(request));
+    public AuthResponse login(@Valid @RequestBody LoginRequest request) {
+        return new AuthResponse(authService.login(request.email(), request.password()));
     }
 
-    /**
-     * Endpoint: POST /api/auth/logout
-     * Description: Client-side logout helper.
-     */
-    @PostMapping("/logout")
-    public ResponseEntity<String> logout() {
-        // In a stateless system, we just tell the client "OK"
-        // The client is responsible for deleting the token.
-        return ResponseEntity.ok("Logged out successfully");
-    }
-
-    // --- NEW: FORGOT PASSWORD FEATURES ---
-
-    /**
-     * Endpoint: POST /api/auth/forgot-password
-     * Description: Generates a reset token and sends it to the user's email.
-     */
+    /** Gives the same answer whether or not the account exists. */
     @PostMapping("/forgot-password")
-    public ResponseEntity<String> forgotPassword(@RequestBody Map<String, String> request) {
-        String email = request.get("email");
-        authService.forgotPassword(email);
-        return ResponseEntity.ok("If that email exists, a reset link has been sent.");
+    public Map<String, String> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        authService.forgotPassword(request.email());
+        return Map.of("message", "If that email has an account, a reset link is on its way.");
     }
 
-    /**
-     * Endpoint: POST /api/auth/reset-password
-     * Description: Verifies the token and updates the password.
-     */
     @PostMapping("/reset-password")
-    public ResponseEntity<String> resetPassword(@RequestBody Map<String, String> request) {
-        String token = request.get("token");
-        String newPassword = request.get("newPassword");
-
-        authService.resetPassword(token, newPassword);
-
-        return ResponseEntity.ok("Password reset successfully. You can now login.");
+    public Map<String, String> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        authService.resetPassword(request.token(), request.newPassword());
+        return Map.of("message", "Password updated. You can log in now.");
     }
 }

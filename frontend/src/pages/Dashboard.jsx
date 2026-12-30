@@ -1,120 +1,67 @@
-import { useEffect, useState } from "react";
-import { catalogApi } from "../api/axiosConfig";
-import { useNavigate } from "react-router-dom";
-import { isAdmin } from "../utils/authUtils";
+import { Link, useSearchParams } from 'react-router-dom'
+import { useApi } from '../api/client'
+import { LoadError, Loading } from '../components/Status'
+import { money, plural } from '../utils/format'
 
 const Dashboard = () => {
-  const [destinations, setDestinations] = useState([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams()
+  const query = params.get('q') ?? ''
+  const { data: destinations, error, loading, reload } = useApi('/destinations')
+  const { data: packages } = useApi('/packages')
 
-  useEffect(() => {
-    fetchDestinations();
-  }, []);
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const matches = (destinations ?? []).filter((d) => {
+    const text = `${d.name} ${d.location} ${d.country}`.toLowerCase()
+    return words.every((w) => text.includes(w))
+  })
 
-  const fetchDestinations = async () => {
-    try {
-      const response = await catalogApi.get("/destinations");
-      setDestinations(response.data);
-    } catch (error) {
-      console.error("Error:", error);
-      if (error.response && error.response.status === 403) {
-        navigate("/");
-      }
-    }
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem("token");
-    navigate("/");
-  };
-
-  const filteredDestinations = destinations.filter((dest) =>
-    dest.country.toLowerCase().includes(searchQuery.toLowerCase()),
-  );
+  const offer = (id) => {
+    const tours = (packages ?? []).filter((p) => p.destination.id === id)
+    if (!tours.length) return 'No trips yet'
+    return `${plural(tours.length, 'trip')} from ${money(Math.min(...tours.map((p) => p.price)))}`
+  }
 
   return (
-    <div>
-      {/* Navbar */}
-      <nav className="navbar">
-        <div
-          className="nav-brand clickable"
-          onClick={() => navigate("/dashboard")}
-        >
-          TripSync
+    <div className="page">
+      <div className="page-head">
+        <h1>Destinations</h1>
+        <input
+          type="search"
+          aria-label="Search by city, region or country"
+          placeholder="City, region or country"
+          value={query}
+          onChange={(e) => setParams(e.target.value ? { q: e.target.value } : {}, { replace: true })}
+        />
+      </div>
+
+      {loading && <Loading />}
+      {error && <LoadError message={error} onRetry={reload} />}
+
+      {destinations && matches.length === 0 && (
+        <div className="status">
+          {query ? (
+            <>
+              <p>Nothing matches “{query}”.</p>
+              <button type="button" className="button secondary" onClick={() => setParams({})}>Show all destinations</button>
+            </>
+          ) : <p>No destinations have been added yet.</p>}
         </div>
+      )}
 
-        <div className="nav-links">
-          <button onClick={() => navigate("/my-bookings")} className="btn-link">
-            My Bookings
-          </button>
-
-          <button onClick={() => navigate("/my-reviews")} className="btn-link">
-            Reviews
-          </button>
-
-          {isAdmin() && (
-            <button onClick={() => navigate("/admin")} className="btn-primary">
-              Admin Panel
-            </button>
-          )}
-
-          <button onClick={handleLogout} className="btn-logout">
-            Logout
-          </button>
-        </div>
-      </nav>
-
-      {/* Main Content */}
-      <div className="container page-content">
-        <div className="page-header">
-          <h1>Explore Destinations</h1>
-          <p>Find your next adventure.</p>
-        </div>
-
-        <div className="search-wrapper">
-          <input
-            type="text"
-            placeholder="Search by country (e.g. Japan)..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="search-input-lg"
-          />
-        </div>
-
-        <div className="grid-container">
-          {filteredDestinations.length > 0 ? (
-            filteredDestinations.map((dest) => (
-              <div key={dest.id} className="card">
-                <div className="card-body">
-                  <h3>{dest.name}</h3>
-
-                  <p className="card-meta">
-                    📍 {dest.country} • {dest.location}
-                  </p>
-
-                  <p>{dest.description}</p>
-                </div>
-
-                <div className="card-footer">
-                  <button
-                    className="btn-primary full-width"
-                    onClick={() => navigate(`/packages/${dest.id}`)}
-                  >
-                    View Packages
-                  </button>
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="empty-state full-grid-width">
-              <p>No destinations found for "{searchQuery}"</p>
-            </div>
-          )}
-        </div>
+      <div className="destinations">
+        {matches.map((d) => (
+          <article key={d.id} className="destination">
+            <Link to={`/packages/${d.id}`} className="board">
+              <h2>{d.name}</h2>
+              <span>{d.location}, {d.country}</span>
+            </Link>
+            <p>{d.description}</p>
+            <p className="offer">{packages && offer(d.id)}</p>
+          </article>
+        ))}
       </div>
     </div>
-  );
-};
+  )
+}
 
-export default Dashboard;
+export default Dashboard

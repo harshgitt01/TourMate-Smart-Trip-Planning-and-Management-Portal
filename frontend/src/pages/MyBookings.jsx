@@ -1,184 +1,137 @@
-import { useEffect, useState } from 'react';
-import { bookingApi, catalogApi } from '../api/axiosConfig';
-import { getUserId, getToken } from '../utils/authUtils';
-import toast from 'react-hot-toast';
-import html2canvas from 'html2canvas';
-import jsPDF from 'jspdf';
+import { useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import { api, errorMessage, useApi } from '../api/client'
+import Checkout from '../components/Checkout'
+import ConfirmModal from '../components/ConfirmModal'
+import Modal from '../components/Modal'
+import { LoadError, Loading } from '../components/Status'
+import { getUser } from '../utils/authUtils'
+import { date, money, tomorrow } from '../utils/format'
 
+const STATUS = {
+  PENDING: 'Waiting for payment',
+  CONFIRMED: 'Confirmed',
+  CANCELLED: 'Cancelled',
+  EXPIRED: 'Expired unpaid',
+}
+
+const downloadTicket = async (element, id) => {
+  const toastId = toast.loading('Preparing your ticket…')
+  try {
+    const [{ default: html2canvas }, { default: JsPDF }] = await Promise.all([import('html2canvas'), import('jspdf')])
+    const canvas = await html2canvas(element, { scale: 2, backgroundColor: '#ffffff' })
+    const pdf = new JsPDF('p', 'mm', 'a4')
+    const width = pdf.internal.pageSize.getWidth() - 20
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 10, 10, width, (canvas.height * width) / canvas.width)
+    pdf.save(`TourMate-ticket-${id}.pdf`)
+    toast.success('Ticket downloaded', { id: toastId })
+  } catch (e) {
+    console.error(e)
+    toast.error("The ticket couldn't be created. Try again.", { id: toastId })
+  }
+}
+
+const Ticket = ({ booking: b, onPay, onCancel }) => {
+  const ref = useRef(null)
+  const open = b.status === 'PENDING' || b.status === 'CONFIRMED'
+  const beforeTravel = !b.travelDate || b.travelDate >= tomorrow()
+
+  return (
+    <li>
+      <article ref={ref} className={`ticket ${b.status.toLowerCase()}`}>
+        <div className="ticket-main">
+          <h2>{b.packageName ?? `Trip ${b.packageId}`}</h2>
+          {b.destinationName && <p>{b.destinationName}, {b.duration}</p>}
+          <dl className="facts">
+            <div><dt>Traveller</dt><dd>{b.travellerName ?? getUser()?.name}</dd></div>
+            <div><dt>Travel date</dt><dd>{b.travelDate ? date(b.travelDate) : 'Not set'}</dd></div>
+            <div><dt>Seats</dt><dd>{b.travellers ?? 1}</dd></div>
+          </dl>
+        </div>
+        <div className="ticket-stub">
+          <p>Booking {b.id}</p>
+          {b.totalAmount != null && <p className="price">{money(b.totalAmount)}</p>}
+          <p className="ticket-status">{STATUS[b.status]}</p>
+        </div>
+      </article>
+      {open && (
+        <div className="actions">
+          {b.status === 'PENDING' && b.totalAmount != null && (
+            <button type="button" className="button" onClick={() => onPay(b)}>Pay now</button>
+          )}
+          {b.status === 'CONFIRMED' && (
+            <button type="button" className="button secondary" onClick={() => downloadTicket(ref.current, b.id)}>
+              Download ticket
+            </button>
+          )}
+          {beforeTravel && <button type="button" className="link" onClick={() => onCancel(b)}>Cancel booking</button>}
+        </div>
+      )}
+    </li>
+  )
+}
 
 const MyBookings = () => {
-    const [bookings, setBookings] = useState([]);
-    const [packages, setPackages] = useState([]); 
-    const [loading, setLoading] = useState(true);
-    const [userInfo, setUserInfo] = useState({ email: '', name: '' });
+  const { data: bookings, error, loading, reload } = useApi('/bookings/me')
+  const [params, setParams] = useSearchParams()
+  const [paying, setPaying] = useState(null)
+  const [cancelling, setCancelling] = useState(null)
+  const returned = params.get('redirect_status') && params.get('booking')
 
-    useEffect(() => {
-        const token = getToken();
-        if (token) {
-            try {
-                const payload = JSON.parse(atob(token.split('.')[1]));
-                const email = payload.sub;
-                
-                
-                const namePart = email.split('@')[0];
-                const formattedName = namePart
-                    .split('.')
-                    .map(n => n.charAt(0).toUpperCase() + n.slice(1))
-                    .join(' ');
+  // Back from a bank page: ask the server to check the payment.
+  useEffect(() => {
+    if (!returned) return
+    api.post(`/payments/booking/${returned}/confirm`)
+      .then(() => toast.success('Booking confirmed'), (e) => toast.error(errorMessage(e)))
+      .finally(() => {
+        setParams({}, { replace: true })
+        reload()
+      })
+  }, [returned, setParams, reload])
 
-                setUserInfo({ email, name: formattedName });
-            } catch (e) {
-                console.error("Error decoding token", e);
-            }
-        }
-        fetchData();
-    }, []);
+  const cancel = async () => {
+    await api.put(`/bookings/${cancelling.id}/cancel`)
+    toast.success('Booking cancelled')
+    reload()
+  }
 
-    const fetchData = async () => {
-        const userId = getUserId();
-        if (!userId) return;
-
-        try {
-            const [bookingsRes, packagesRes] = await Promise.all([
-                bookingApi.get(`/bookings/user/${userId}`),
-                catalogApi.get('/packages') 
-            ]);
-            setBookings(bookingsRes.data);
-            setPackages(packagesRes.data);
-        } catch (error) {
-            console.error("Error fetching data:", error);
-            if (error.response?.config?.url?.includes('bookings')) {
-                toast.error("Could not load your bookings.");
-            }
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const getPackageDetails = (id) => {
-        return packages.find(p => p.id === id);
-    };
-
-   
-    const downloadTicket = async (bookingId) => {
-        const ticketElement = document.getElementById(`ticket-${bookingId}`);
-        if (!ticketElement) return;
-
-        try {
-            toast.loading("Generating Ticket...", { id: 'ticketGen' });
-            
-           
-            const canvas = await html2canvas(ticketElement, { scale: 2 });
-            const imgData = canvas.toDataURL('image/png');
-
-           
-            const pdf = new jsPDF('p', 'mm', 'a4');
-            const pdfWidth = pdf.internal.pageSize.getWidth();
-            const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-
-            pdf.addImage(imgData, 'PNG', 0, 10, pdfWidth, pdfHeight);
-            pdf.save(`TripSync-Ticket-${bookingId}.pdf`);
-            
-            toast.success("Ticket Downloaded!", { id: 'ticketGen' });
-        } catch (error) {
-            console.error(error);
-            toast.error("Failed to download ticket.", { id: 'ticketGen' });
-        }
-    };
-
-    if (loading) return <div className="spinner-container"><div className="spinner"></div></div>;
-
-    return (
-        <div className="container page-content">
-            <h2 style={{ marginBottom: '30px', textAlign: 'center' }}>My Trips ✈️</h2>
-            
-            {bookings.length === 0 ? (
-                <div className="empty-state">
-                    <p>No upcoming trips.</p>
-                    <a href="/" className="btn-primary">Book Now</a>
-                </div>
-            ) : (
-                <div className="bookings-list">
-                    {bookings.map((booking) => {
-                        const pkg = getPackageDetails(booking.packageId);
-                        const tripName = pkg ? pkg.packageName : `Trip #${booking.packageId}`;
-                        const price = pkg ? pkg.price : '---';
-                        const duration = pkg ? pkg.duration : '--';
-
-                        return (
-                            <div key={booking.id} className="ticket-wrapper">
-                               
-                                <div id={`ticket-${booking.id}`} className="ticket-card">
-                                    
-                                    
-                                    <div className="ticket-left">
-                                        <div className="ticket-brand">TripSync</div>
-                                        <div className="ticket-header">
-                                            <span className="label">PASSENGER</span>
-                                            <span className="value">{userInfo.name}</span>
-                                        </div>
-                                        
-                                        <div className="ticket-body">
-                                            <div className="info-group">
-                                                <span className="label">DESTINATION</span>
-                                                <span className="value big">{tripName}</span>
-                                            </div>
-                                            <div className="info-row">
-                                                <div className="info-group">
-                                                    <span className="label">DATE</span>
-                                                    <span className="value">{new Date(booking.bookingDate).toLocaleDateString()}</span>
-                                                </div>
-                                                <div className="info-group">
-                                                    <span className="label">DURATION</span>
-                                                    <span className="value">{duration}</span>
-                                                </div>
-                                                <div className="info-group">
-                                                    <span className="label">STATUS</span>
-                                                    <span className={`value status-${booking.status.toLowerCase()}`}>
-                                                        {booking.status}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="ticket-footer">
-                                            <p className="email-ref">{userInfo.email}</p>
-                                        </div>
-                                    </div>
-
-                                    
-                                    <div className="ticket-right">
-                                        <div className="ticket-stub-content">
-                                            <span className="label">BOOKING ID</span>
-                                            <span className="value">#{booking.id}</span>
-                                            
-                                            <div className="price-tag">
-                                                ₹{price}
-                                            </div>
-
-                                           
-                                            <div className="barcode">
-                                                ||| || ||| | ||||
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                              
-                                <div className="ticket-actions">
-                                    <button 
-                                        className="btn-primary" 
-                                        onClick={() => downloadTicket(booking.id)}
-                                    >
-                                        ⬇ Download Ticket
-                                    </button>
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
+  return (
+    <div className="page narrow">
+      <h1>My trips</h1>
+      {loading && <Loading />}
+      {error && <LoadError message={error} onRetry={reload} />}
+      {bookings?.length === 0 && (
+        <div className="status">
+          <p>You haven't booked a trip yet.</p>
+          <Link to="/dashboard" className="button">Find a trip</Link>
         </div>
-    );
-};
+      )}
+      <ul className="tickets">
+        {bookings?.map((b) => <Ticket key={b.id} booking={b} onPay={setPaying} onCancel={setCancelling} />)}
+      </ul>
 
-export default MyBookings;
+      {paying && (
+        <Modal title="Pay for your trip" onClose={() => setPaying(null)}>
+          <Checkout
+            booking={paying}
+            onPaid={() => {
+              toast.success('Booking confirmed')
+              setPaying(null)
+              reload()
+            }}
+          />
+        </Modal>
+      )}
+      {cancelling && (
+        <ConfirmModal title="Cancel this booking?" action="Cancel booking" onConfirm={cancel} onClose={() => setCancelling(null)}>
+          {cancelling.status === 'CONFIRMED' && cancelling.totalAmount != null
+            ? `Your seats will be released and ${money(cancelling.totalAmount)} will be refunded to the way you paid.`
+            : 'Your seats will be released.'}
+        </ConfirmModal>
+      )}
+    </div>
+  )
+}
+
+export default MyBookings
