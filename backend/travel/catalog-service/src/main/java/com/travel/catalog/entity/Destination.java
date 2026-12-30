@@ -1,15 +1,22 @@
 package com.travel.catalog.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import jakarta.persistence.*;
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.NoArgsConstructor;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.Setter;
+
+import java.util.ArrayList;
 import java.util.List;
 
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
+@Getter
+@Setter
 @Entity
 @Table(name = "destinations")
 public class Destination {
@@ -18,19 +25,15 @@ public class Destination {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    private String name;      // e.g., "Paris"
-    private String country;   // e.g., "France"
-    private String location;  // e.g., "Europe"
+    private String name;
+    private String country;
+    private String location;
 
-    @Column(length = 2000)    // Allows longer text
+    @Column(length = 2000)
     private String description;
 
-    /**
-     * One Destination has Many Tour Packages.
-     * mappedBy = "destination" refers to the field in TourPackage.java.
-     * @JsonIgnore prevents infinite loops when converting to JSON.
-     */
+    /** Deleting a destination deletes its packages. */
+    @JsonIgnore
     @OneToMany(mappedBy = "destination", cascade = CascadeType.ALL)
-    @JsonIgnore 
-    private List<TourPackage> packages;
+    private List<TourPackage> packages = new ArrayList<>();
 }

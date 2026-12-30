@@ -1,77 +1,32 @@
-import { useState } from 'react';
-import { authApi } from '../api/axiosConfig';
-import { useNavigate, Link } from 'react-router-dom'; 
-import toast, { Toaster } from 'react-hot-toast'; 
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { api } from '../api/client'
+import AuthForm from '../components/AuthForm'
+import { logIn } from '../utils/authUtils'
 
 const Login = () => {
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const navigate = useNavigate();
+  const navigate = useNavigate()
+  const { state } = useLocation()
+  const [params] = useSearchParams()
 
-    const handleLogin = async (e) => {
-        e.preventDefault();
-        
-        const toastId = toast.loading('Logging in...');
+  const submit = async (values) => {
+    const { data } = await api.post('/auth/login', values)
+    logIn(data.accessToken)
+    navigate(state?.from ?? '/dashboard', { replace: true })
+  }
 
-        try {
-            const response = await authApi.post('/login', { email, password });
-            
-            localStorage.setItem('token', response.data.accessToken);
-            
-            toast.success('Welcome back!', { id: toastId });
-            
-            setTimeout(() => {
-                navigate('/dashboard');
-            }, 1000);
+  return (
+    <AuthForm
+      title="Log in"
+      action="Log in"
+      onSubmit={submit}
+      notice={params.has('expired') ? 'Your session has ended. Log in again to continue.' : ''}
+      footer={<>New to TourMate? <Link to="/signup" state={state}>Create an account</Link></>}
+    >
+      <label>Email<input name="email" type="email" autoComplete="email" required /></label>
+      <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+      <p><Link to="/forgot-password">Forgot your password?</Link></p>
+    </AuthForm>
+  )
+}
 
-        } catch (error) {
-            console.error(error);
-            toast.error('Login failed! Check email/password.', { id: toastId });
-        }
-    };
-
-    return (
-        <div className="login-form card">
-            
-            <Toaster position="top-right" reverseOrder={false} />
-            
-            <h2 style={{ textAlign: 'center' }}>Welcome Back</h2>
-            <form onSubmit={handleLogin}>
-                <label>Email</label>
-                <input 
-                    type="email" 
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required 
-                />
-                
-                <label>Password</label>
-                <input 
-                    type="password" 
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required 
-                />
-                
-                {/* --- ADDED FORGOT PASSWORD LINK HERE --- */}
-                <div style={{ textAlign: 'right', marginBottom: '15px' }}>
-                    <Link 
-                        to="/forgot-password" 
-                        style={{ fontSize: '0.9rem', color: '#007bff', textDecoration: 'none' }}
-                    >
-                        Forgot Password?
-                    </Link>
-                </div>
-               
-
-                <button type="submit">Log In</button>
-            </form>
-
-            <p style={{ marginTop: '1rem', textAlign: 'center' }}>
-                Don't have an account? <Link to="/signup">Sign up here</Link>
-            </p>
-        </div>
-    );
-};
-
-export default Login;
+export default Login

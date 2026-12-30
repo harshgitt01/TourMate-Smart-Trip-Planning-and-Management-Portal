@@ -1,53 +1,27 @@
-import { useState } from "react";
-import { authApi } from "../api/axiosConfig";
-import toast from "react-hot-toast";
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api } from '../api/client'
+import AuthForm from '../components/AuthForm'
 
 const ForgotPassword = () => {
-  const [email, setEmail] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [sent, setSent] = useState('')
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    // --- FRONTEND VALIDATION ---
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-        toast.error("Please enter a valid email address");
-        return; // Stop execution
-    }
-    // ---------------------------
-
-    setLoading(true);
-    try {
-      await authApi.post("/forgot-password", { email });
-      toast.success("Reset link sent! Check your email.");
-    } catch (err) {
-      toast.error("User not found or error occurred.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const submit = async (values) => {
+    const { data } = await api.post('/auth/forgot-password', values)
+    setSent(data.message)
+  }
 
   return (
-    <div className="container mt-5" style={{ maxWidth: "500px" }}>
-      <div className="card shadow p-4">
-        <h2 className="text-center mb-4">Forgot Password?</h2>
-        <form onSubmit={handleSubmit}>
-          <input 
-            type="email" 
-            className="form-control mb-3" 
-            placeholder="Enter your registered email" 
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required 
-          />
-          <button className="btn btn-primary w-100" disabled={loading}>
-            {loading ? "Sending..." : "Send Reset Link"}
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-};
+    <AuthForm
+      title="Reset your password"
+      notice={sent}
+      action="Send reset link"
+      onSubmit={submit}
+      footer={<Link to="/login">Back to log in</Link>}
+    >
+      <label>Email<input name="email" type="email" autoComplete="email" required /></label>
+    </AuthForm>
+  )
+}
 
-export default ForgotPassword;
+export default ForgotPassword

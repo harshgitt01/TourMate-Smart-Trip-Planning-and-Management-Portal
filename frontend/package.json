@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/mukta": "^6.0.0",
+    "@fontsource/yatra-one": "^6.0.0",
     "@stripe/react-stripe-js": "^5.5.0",
     "@stripe/stripe-js": "^8.6.4",
     "axios": "^1.13.2",

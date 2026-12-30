@@ -1,37 +1,21 @@
-// 1. Get the raw token string
-export const getToken = () => {
-    return localStorage.getItem('token');
-};
+const KEY = 'token'
 
-// 2. Get the User Role
-export const getUserRole = () => {
-    const token = localStorage.getItem('token');
-    if (!token) return null;
+export const getToken = () => localStorage.getItem(KEY)
+export const logIn = (token) => localStorage.setItem(KEY, token)
+export const logOut = () => localStorage.removeItem(KEY)
 
-    try {
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        return payload.role; 
-    } catch (e) {
-        return null;
-    }
-};
-
-// 3. Check if Admin
-export const isAdmin = () => {
-    const role = getUserRole();
-    return role === 'ADMIN' || role === 'ROLE_ADMIN';
-};
-
-// 4. Get the User ID
-export const getUserId = () => {
-    const token = localStorage.getItem('token');
-    if (!token) return null;
-
-    try {
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        // Returns the ID from the token payload (checks both common naming conventions)
-        return payload.id || payload.userId; 
-    } catch (e) {
-        return null;
-    }
-};
+/**
+ * The signed-in user, or null if there is no token or it has expired.
+ * This only decides what to show. The server checks every request itself.
+ */
+export const getUser = () => {
+  try {
+    const base64 = getToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    const claims = JSON.parse(new TextDecoder().decode(bytes))
+    if (claims.exp * 1000 <= Date.now()) return null
+    return { id: claims.id, email: claims.sub, name: claims.name || claims.sub, isAdmin: claims.role === 'ADMIN' }
+  } catch {
+    return null
+  }
+}

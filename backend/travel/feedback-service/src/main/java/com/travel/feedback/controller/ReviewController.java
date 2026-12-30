@@ -1,65 +1,76 @@
 package com.travel.feedback.controller;
 
+import com.travel.common.AuthUser;
 import com.travel.feedback.entity.Review;
+import com.travel.feedback.repository.RatingSummary;
 import com.travel.feedback.service.ReviewService;
-import lombok.RequiredArgsConstructor;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/reviews")
-@RequiredArgsConstructor
 public class ReviewController {
+
+    public record ReviewRequest(
+            @NotNull(message = "Choose a trip to review.") Long packageId,
+            @NotNull(message = "Choose a rating.")
+            @Min(value = 1, message = "Rating must be from 1 to 5.")
+            @Max(value = 5, message = "Rating must be from 1 to 5.") Integer rating,
+            @NotBlank(message = "Write a few words about the trip.")
+            @Size(max = 1000, message = "Keep the review under 1,000 characters.") String comment) {
+    }
 
     private final ReviewService service;
 
-    /**
-     * Create a new review.
-     * URL: POST http://localhost:8084/api/reviews
-     * Body: { "userId": 1, "packageId": 5, "rating": 5, "comment": "Amazing trip!" }
-     */
-    @PostMapping
-    public ResponseEntity<Review> createReview(@RequestBody Review review) {
-        return ResponseEntity.ok(service.createReview(review));
+    public ReviewController(ReviewService service) {
+        this.service = service;
     }
 
-    /**
-     * Get all reviews for a specific Tour Package.
-     * URL: GET http://localhost:8084/api/reviews/package/5
-     */
-    @GetMapping("/package/{packageId}")
-    public ResponseEntity<List<Review>> getReviewsByPackage(@PathVariable Long packageId) {
-        return ResponseEntity.ok(service.getReviewsByPackageId(packageId));
-    }
-
-    /**
-     * Get all reviews written by a specific User.
-     * URL: GET http://localhost:8084/api/reviews/user/1
-     */
-    @GetMapping("/user/{userId}")
-    public ResponseEntity<List<Review>> getReviewsByUser(@PathVariable Long userId) {
-        return ResponseEntity.ok(service.getReviewsByUserId(userId));
-    }
-
-    /**
-     * Delete a review.
-     * URL: DELETE http://localhost:8084/api/reviews/10
-     */
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteReview(@PathVariable Long id) {
-        service.deleteReview(id);
-        // Corrected return statement for HTTP 204 No Content
-        return ResponseEntity.noContent().build();
-    }
-
-    /**
-     * Get ALL reviews in the system.
-     * URL: GET http://localhost:8084/api/reviews
-     */
     @GetMapping
-    public ResponseEntity<List<Review>> getAllReviews() {
-        return ResponseEntity.ok(service.getAllReviews());
+    public List<Review> all() {
+        return service.all();
+    }
+
+    @GetMapping("/summary")
+    public List<RatingSummary> summary() {
+        return service.summary();
+    }
+
+    @GetMapping("/me")
+    public List<Review> mine(@AuthenticationPrincipal AuthUser user) {
+        return service.mine(user);
+    }
+
+    @GetMapping("/package/{packageId}")
+    public List<Review> forPackage(@PathVariable Long packageId) {
+        return service.forPackage(packageId);
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public Review create(@AuthenticationPrincipal AuthUser user, @Valid @RequestBody ReviewRequest request) {
+        return service.create(user, request);
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal AuthUser user, @PathVariable Long id) {
+        service.delete(user, id);
     }
 }

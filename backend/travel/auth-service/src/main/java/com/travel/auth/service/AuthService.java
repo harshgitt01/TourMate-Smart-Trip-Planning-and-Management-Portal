@@ -1,111 +1,105 @@
 package com.travel.auth.service;
 
-import com.travel.auth.dto.AuthRequest;
-import com.travel.auth.dto.AuthResponse;
-import com.travel.auth.dto.RegisterRequest;
+import com.travel.auth.controller.AuthController.RegisterRequest;
 import com.travel.auth.entity.Role;
 import com.travel.auth.entity.User;
 import com.travel.auth.repository.UserRepository;
-import lombok.RequiredArgsConstructor;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import com.travel.common.AuthUser;
+import com.travel.common.JwtService;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDateTime; // Import for expiry time
-import java.util.UUID;        // Import for random token generation
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
+import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class AuthService {
 
-    private final UserRepository repository;
+    private static final int RESET_MINUTES = 15;
+
+    private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
-    private final AuthenticationManager authenticationManager;
-    private final EmailService emailService; // NEW: Inject EmailService
+    private final EmailService emailService;
+    private final String unusedHash;
 
-    /**
-     * Registers a new user, saves them to the DB, and returns a JWT token.
-     */
-    public AuthResponse register(RegisterRequest request) {
-        var user = User.builder()
-                .firstName(request.firstName())
-                .lastName(request.lastName())
-                .email(request.email().trim())
-                .password(passwordEncoder.encode(request.password()))
-                .role(request.role() != null ? request.role() : Role.CUSTOMER)
-                .build();
-        
-        repository.save(user);
-        
-        var jwtToken = jwtService.generateToken(user);
-        
-        return new AuthResponse(jwtToken, "User registered successfully");
+    public AuthService(UserRepository users, PasswordEncoder passwordEncoder,
+                       JwtService jwtService, EmailService emailService) {
+        this.users = users;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.emailService = emailService;
+        this.unusedHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
-    /**
-     * Authenticates an existing user and returns a JWT token.
-     */
-    public AuthResponse login(AuthRequest request) {
-        String cleanEmail = request.email().trim();
-
-        authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        cleanEmail,
-                        request.password()
-                )
-        );
-        
-        var user = repository.findByEmail(cleanEmail)
-                .orElseThrow(() -> new RuntimeException("User not found"));
-        
-        var jwtToken = jwtService.generateToken(user);
-        
-        return new AuthResponse(jwtToken, "Login successful");
-    }
-
-    // --- NEW: FORGOT PASSWORD LOGIC ---
-
-    /**
-     * Generates a reset token and sends it via email.
-     */
-    public void forgotPassword(String email) {
-        User user = repository.findByEmail(email.trim())
-                .orElseThrow(() -> new RuntimeException("User not found with email: " + email));
-
-        // 1. Generate a unique random token
-        String token = UUID.randomUUID().toString();
-
-        // 2. Save it to the database with a 15-minute expiry
-        user.setResetToken(token);
-        user.setTokenExpiry(LocalDateTime.now().plusMinutes(15));
-        repository.save(user);
-
-        // 3. Send the email
-        emailService.sendResetEmail(user.getEmail(), token);
-    }
-
-    /**
-     * Verifies the token and updates the user's password.
-     */
-    public void resetPassword(String token, String newPassword) {
-        // 1. Find user by token
-        User user = repository.findByResetToken(token)
-                .orElseThrow(() -> new RuntimeException("Invalid or missing token"));
-
-        // 2. Check if token is expired
-        if (user.getTokenExpiry().isBefore(LocalDateTime.now())) {
-            throw new RuntimeException("Reset token has expired");
+    public String register(RegisterRequest request) {
+        String email = normalise(request.email());
+        if (users.findByEmail(email).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "That email already has an account. Log in instead.");
         }
+        User user = users.save(User.builder()
+                .firstName(request.firstName().trim())
+                .lastName(request.lastName().trim())
+                .email(email)
+                .password(passwordEncoder.encode(request.password()))
+                .role(Role.CUSTOMER)
+                .build());
+        return tokenFor(user);
+    }
 
-        // 3. Update the password (remember to encode it!)
+    public String login(String email, String password) {
+        User user = users.findByEmail(normalise(email)).orElse(null);
+        // Hash even when the account is missing, so response time doesn't reveal which emails exist.
+        boolean matches = passwordEncoder.matches(password, user != null ? user.getPassword() : unusedHash);
+        if (user == null || !matches) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email or password is incorrect.");
+        }
+        return tokenFor(user);
+    }
+
+    public void forgotPassword(String email) {
+        users.findByEmail(normalise(email)).ifPresent(user -> {
+            String token = UUID.randomUUID().toString();
+            user.setResetToken(sha256(token));
+            user.setTokenExpiry(LocalDateTime.now().plusMinutes(RESET_MINUTES));
+            users.save(user);
+            emailService.sendResetEmail(user.getEmail(), token);
+        });
+    }
+
+    public void resetPassword(String token, String newPassword) {
+        User user = users.findByResetToken(sha256(token))
+                .filter(u -> u.getTokenExpiry() != null && u.getTokenExpiry().isAfter(LocalDateTime.now()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "This reset link has expired or was already used. Request a new one."));
         user.setPassword(passwordEncoder.encode(newPassword));
-
-        // 4. Clear the token so it can't be used again
         user.setResetToken(null);
         user.setTokenExpiry(null);
+        users.save(user);
+    }
 
-        repository.save(user);
+    private String tokenFor(User user) {
+        return jwtService.issue(new AuthUser(user.getId(), user.getEmail(),
+                (user.getFirstName() + " " + user.getLastName()).trim(), user.getRole().name()));
+    }
+
+    private static String normalise(String email) {
+        return email.trim().toLowerCase();
+    }
+
+    /** Only the hash is stored, so a leaked database can't be used to reset passwords. */
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

@@ -1,281 +1,136 @@
-import { useEffect, useState } from 'react';
-import { feedbackApi, catalogApi } from '../api/axiosConfig';
-import { getUserId, getToken } from '../utils/authUtils';
-import toast from 'react-hot-toast';
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import { api, errorMessage, useApi } from '../api/client'
+import ConfirmModal from '../components/ConfirmModal'
+import Modal from '../components/Modal'
+import Rating from '../components/Rating'
+import { LoadError, Loading } from '../components/Status'
+import { getUser } from '../utils/authUtils'
+import { date } from '../utils/format'
 
-const MyReviews = () => {
-  const [activeTab, setActiveTab] = useState('my');
-  const [reviews, setReviews] = useState([]);
-  const [packages, setPackages] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
+const RATINGS = ['Excellent', 'Good', 'Average', 'Poor', 'Terrible']
 
-  const [currentUser, setCurrentUser] = useState({ id: null, email: '' });
+const ReviewModal = ({ packages, onClose, onSaved }) => {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
-  const [newReview, setNewReview] = useState({
-    packageId: '',
-    rating: 5,
-    comment: ''
-  });
-
-  
-
-  useEffect(() => {
-    const userId = getUserId();
-    const token = getToken();
-    let email = '';
-
-    if (token) {
-      try {
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        email = payload.sub;
-      } catch (e) {
-        console.error(e);
-      }
-    }
-
-    setCurrentUser({ id: userId, email });
-    fetchPackages();
-  }, []);
-
-  useEffect(() => {
-    fetchReviews();
-  }, [activeTab, currentUser.id]);
-
-  
-
-  const fetchPackages = async () => {
+  const post = async (e) => {
+    e.preventDefault()
+    const form = new FormData(e.target)
+    setBusy(true)
+    setError('')
     try {
-      const res = await catalogApi.get('/packages');
-      setPackages(res.data);
-    } catch (error) {
-      console.error("Could not load packages");
+      await api.post('/reviews', {
+        packageId: Number(form.get('packageId')),
+        rating: Number(form.get('rating')),
+        comment: form.get('comment'),
+      })
+      toast.success('Review posted')
+      onSaved()
+    } catch (err) {
+      setError(errorMessage(err))
+      setBusy(false)
     }
-  };
-
-  const fetchReviews = async () => {
-    setLoading(true);
-    try {
-      const endpoint =
-        activeTab === 'my' ? `/user/${getUserId()}` : '';
-
-      const response = await feedbackApi.get(endpoint);
-
-      const data =
-        activeTab === 'all' ? response.data.reverse() : response.data;
-
-      setReviews(data);
-    } catch (error) {
-      console.error("Error loading reviews:", error);
-      toast.error("Could not load reviews.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  
-
-  const getPackageName = (id) => {
-    const pkg = packages.find(p => p.id === id);
-    return pkg ? pkg.packageName : `Package #${id}`;
-  };
-
- 
-
-  const handleDelete = async (reviewId) => {
-    if (!window.confirm("Delete this review?")) return;
-
-    try {
-      await feedbackApi.delete(`/${reviewId}`);
-      toast.success("Review deleted");
-      setReviews(prev => prev.filter(r => r.id !== reviewId));
-    } catch (error) {
-      toast.error("Failed to delete.");
-    }
-  };
-
-  const handleCreate = async (e) => {
-    e.preventDefault();
-    const userId = getUserId();
-
-    if (!newReview.packageId) {
-      toast.error("Please select a package.");
-      return;
-    }
-
-    try {
-      await feedbackApi.post('', {
-        userId,
-        packageId: newReview.packageId,
-        rating: newReview.rating,
-        comment: newReview.comment
-      });
-
-      toast.success("Review Posted! 🎉");
-      setShowModal(false);
-      setNewReview({ packageId: '', rating: 5, comment: '' });
-      fetchReviews();
-    } catch (error) {
-      toast.error("Failed to post review.");
-    }
-  };
-
-  
+  }
 
   return (
-    <div className="container page-content">
+    <Modal title="Write a review" onClose={onClose}>
+      <form onSubmit={post}>
+        <label>
+          Trip
+          <select name="packageId" required defaultValue="">
+            <option value="" disabled>Choose a trip</option>
+            {packages.map((p) => <option key={p.id} value={p.id}>{p.packageName}, {p.destination.name}</option>)}
+          </select>
+        </label>
+        <label>
+          Rating
+          <select name="rating" defaultValue="5">
+            {RATINGS.map((name, i) => <option key={name} value={5 - i}>{5 - i}, {name.toLowerCase()}</option>)}
+          </select>
+        </label>
+        <label>
+          What was it like?
+          <textarea name="comment" rows="4" required maxLength="1000" />
+        </label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="button wide" disabled={busy}>{busy ? 'Posting…' : 'Post review'}</button>
+      </form>
+    </Modal>
+  )
+}
 
-      <div className="page-header">
-        <h1>Traveller Reviews</h1>
+const MyReviews = () => {
+  const navigate = useNavigate()
+  const user = getUser()
+  const [onlyMine, setOnlyMine] = useState(false)
+  const [writing, setWriting] = useState(false)
+  const [deleting, setDeleting] = useState(null)
+  const { data: reviews, error, loading, reload } = useApi('/reviews')
+  const { data: packages } = useApi('/packages')
 
-       
-        <div className="review-tabs">
-          <button
-            className={`tab-btn ${activeTab === 'my' ? 'active' : ''}`}
-            onClick={() => setActiveTab('my')}
-          >
-            My Reviews
-          </button>
+  const shown = (reviews ?? []).filter((r) => !onlyMine || r.userId === user?.id)
+  const tripName = (id) => packages?.find((p) => p.id === id)?.packageName ?? 'A past trip'
 
-          <button
-            className={`tab-btn ${activeTab === 'all' ? 'active' : ''}`}
-            onClick={() => setActiveTab('all')}
-          >
-            Community Reviews
-          </button>
-        </div>
+  const remove = async () => {
+    await api.delete(`/reviews/${deleting.id}`)
+    toast.success('Review deleted')
+    reload()
+  }
 
-        <button className="btn-primary" onClick={() => setShowModal(true)}>
-          + Write Review
+  return (
+    <div className="page narrow">
+      <div className="page-head">
+        <h1>Reviews</h1>
+        <button
+          type="button"
+          className="button"
+          disabled={!packages}
+          onClick={() => (user ? setWriting(true) : navigate('/login', { state: { from: '/my-reviews' } }))}
+        >
+          Write a review
         </button>
       </div>
-
-      {loading ? (
-        <div className="spinner-container">
-          <div className="spinner"></div>
-        </div>
-      ) : (
-        <div className="grid-container">
-          {reviews.length > 0 ? (
-            reviews.map((review) => (
-              <div key={review.id} className="card">
-                <div className="card-body">
-
-                  <div style={{ marginBottom: '10px' }}>
-                    <span className="status-badge">
-                      {getPackageName(review.packageId)}
-                    </span>
-                  </div>
-
-                  <h3>{"⭐".repeat(review.rating)}</h3>
-
-                  <p style={{ fontSize: '1.1rem', fontStyle: 'italic', marginBottom: '20px' }}>
-                    "{review.comment}"
-                  </p>
-
-                  <div className="review-footer">
-                    <div>
-                      <p className="review-user">
-                        👤 {review.userId == currentUser.id
-                          ? currentUser.email
-                          : `User #${review.userId}`}
-                      </p>
-                      <p className="review-date">
-                        {new Date(review.reviewDate).toLocaleDateString()}
-                      </p>
-                    </div>
-
-                    {review.userId == currentUser.id && (
-                      <button
-                        className="btn-logout"
-                        style={{ padding: '6px 12px', fontSize: '0.8rem' }}
-                        onClick={() => handleDelete(review.id)}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </div>
-
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="empty-state full-grid-width">
-              <p>No reviews found.</p>
-            </div>
-          )}
-        </div>
+      {user && (
+        <label className="check">
+          <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} />
+          Show only my reviews
+        </label>
       )}
 
-      {/* MODAL */}
-      {showModal && (
-        <div className="modal-overlay">
-          <div className="card modal-card">
-            <h2>Write Review</h2>
-
-            <form onSubmit={handleCreate}>
-              <label>Select Trip</label>
-              <select
-                className="search-input-lg"
-                required
-                value={newReview.packageId}
-                onChange={(e) =>
-                  setNewReview({ ...newReview, packageId: e.target.value })
-                }
-              >
-                <option value="">-- Choose a Package --</option>
-                {packages.map(pkg => (
-                  <option key={pkg.id} value={pkg.id}>
-                    {pkg.packageName} ({pkg.duration})
-                  </option>
-                ))}
-              </select>
-
-              <label>Rating</label>
-              <select
-                className="search-input-lg"
-                value={newReview.rating}
-                onChange={(e) =>
-                  setNewReview({ ...newReview, rating: Number(e.target.value) })
-                }
-              >
-                <option value="5">⭐⭐⭐⭐⭐ (Amazing)</option>
-                <option value="4">⭐⭐⭐⭐ (Good)</option>
-                <option value="3">⭐⭐⭐ (Average)</option>
-                <option value="2">⭐⭐ (Poor)</option>
-                <option value="1">⭐ (Terrible)</option>
-              </select>
-
-              <label>Comment</label>
-              <textarea
-                rows="4"
-                required
-                placeholder="Tell us about your experience..."
-                value={newReview.comment}
-                onChange={(e) =>
-                  setNewReview({ ...newReview, comment: e.target.value })
-                }
-              />
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setShowModal(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary">
-                  Post Review
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {loading && <Loading />}
+      {error && <LoadError message={error} onRetry={reload} />}
+      {reviews && shown.length === 0 && (
+        <p className="status">{onlyMine ? "You haven't written a review yet." : 'No reviews yet. Yours could be the first.'}</p>
       )}
 
+      <ul className="reviews">
+        {shown.map((r) => (
+          <li key={r.id}>
+            <h2>{tripName(r.packageId)}</h2>
+            <Rating value={r.rating} />
+            <p>{r.comment}</p>
+            <p className="meta">
+              <span>{r.authorName ?? 'A traveller'}, {date(r.reviewDate)}</span>
+              {(user?.isAdmin || r.userId === user?.id) && (
+                <button type="button" className="link" onClick={() => setDeleting(r)}>Delete</button>
+              )}
+            </p>
+          </li>
+        ))}
+      </ul>
+
+      {writing && (
+        <ReviewModal packages={packages} onClose={() => setWriting(false)} onSaved={() => { setWriting(false); reload() }} />
+      )}
+      {deleting && (
+        <ConfirmModal title="Delete this review?" action="Delete review" onConfirm={remove} onClose={() => setDeleting(null)}>
+          It will be removed for everyone. This can't be undone.
+        </ConfirmModal>
+      )}
     </div>
-  );
-};
+  )
+}
 
-export default MyReviews;
+export default MyReviews
